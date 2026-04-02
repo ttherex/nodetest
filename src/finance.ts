@@ -167,3 +167,73 @@ export function computeCagr(inputs: CagrInputs): { cagr: number; series: CagrPoi
   return { cagr, series }
 }
 
+export function computeMonthlyRate(annualRatePercent: number, compoundingPerYear: number): number {
+  const freq = Math.max(1, Math.floor(compoundingPerYear))
+  const annualRateNominal = annualRatePercent / 100
+  const baseGrowthPerCompPeriod = 1 + annualRateNominal / freq
+  if (!Number.isFinite(baseGrowthPerCompPeriod) || baseGrowthPerCompPeriod <= 0) return Number.NaN
+  const growthFactorMonth = pow(baseGrowthPerCompPeriod, freq / 12)
+  return growthFactorMonth - 1
+}
+
+export type TargetMonthlyGainInputs = {
+  desiredMonthlyGain: number
+  annualRatePercent: number
+  compoundingPerYear: number
+  yearsToReach: number
+}
+
+export type TargetMonthlyGainResult = {
+  requiredInitialInvestment: number
+  balanceAtTarget: number
+  expectedMonthlyGainAtTarget: number
+  months: number
+  monthlyRate: number
+}
+
+/**
+ * Assumption:
+ * - The "desiredMonthlyGain" is treated as the portfolio's monthly interest/gain at the target time.
+ * - No withdrawals occur before the target time.
+ * - The required balance at target time is: B = gain / monthlyRate
+ *   then discounted back to "now" by monthly compounding.
+ */
+export function computeTargetMonthlyGain(inputs: TargetMonthlyGainInputs): TargetMonthlyGainResult {
+  const desiredMonthlyGain = inputs.desiredMonthlyGain
+  const yearsToReachInt = Math.max(0, Math.floor(inputs.yearsToReach))
+  const months = yearsToReachInt * 12
+  const monthlyRate = computeMonthlyRate(inputs.annualRatePercent, inputs.compoundingPerYear)
+
+  if (!Number.isFinite(desiredMonthlyGain) || desiredMonthlyGain < 0) {
+    return {
+      requiredInitialInvestment: Number.NaN,
+      balanceAtTarget: Number.NaN,
+      expectedMonthlyGainAtTarget: Number.NaN,
+      months,
+      monthlyRate,
+    }
+  }
+  if (!Number.isFinite(monthlyRate) || monthlyRate <= 0) {
+    return {
+      requiredInitialInvestment: Number.NaN,
+      balanceAtTarget: Number.NaN,
+      expectedMonthlyGainAtTarget: Number.NaN,
+      months,
+      monthlyRate,
+    }
+  }
+
+  const balanceAtTarget = desiredMonthlyGain / monthlyRate
+  const growthFactorMonth = 1 + monthlyRate
+  const requiredInitialInvestment = months === 0 ? balanceAtTarget : balanceAtTarget / pow(growthFactorMonth, months)
+  const expectedMonthlyGainAtTarget = monthlyRate * (months === 0 ? requiredInitialInvestment : balanceAtTarget)
+
+  return {
+    requiredInitialInvestment,
+    balanceAtTarget,
+    expectedMonthlyGainAtTarget,
+    months,
+    monthlyRate,
+  }
+}
+

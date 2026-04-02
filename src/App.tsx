@@ -9,11 +9,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { computeCagr, computeFutureValue, formatCurrency } from './finance'
+import {
+  computeCagr,
+  computeFutureValue,
+  computeTargetMonthlyGain,
+  formatCurrency,
+} from './finance'
 import type { FutureValueTiming, MonthlyCashflowAction } from './finance'
 import './App.css'
 
-type Mode = 'futureValue' | 'cagr'
+type Mode = 'futureValue' | 'cagr' | 'targetMonthly'
 
 function safeNumber(n: number) {
   return Number.isFinite(n) ? n : 0
@@ -92,6 +97,11 @@ export default function App() {
   const [endValue, setEndValue] = useState(20000)
   const [cagrYears, setCagrYears] = useState(5)
 
+  // Target monthly gain inputs
+  const [currentAge, setCurrentAge] = useState(30)
+  const [yearsToTarget, setYearsToTarget] = useState(20)
+  const [desiredMonthlyGain, setDesiredMonthlyGain] = useState(2000)
+
   const futureValue = useMemo(() => {
     if (mode !== 'futureValue') return null
     return computeFutureValue({
@@ -129,6 +139,42 @@ export default function App() {
   const primaryColor = 'var(--accent)'
   const isInvest = monthlyAction === 'invest'
 
+  const targetMonthly = useMemo(() => {
+    if (mode !== 'targetMonthly') return null
+    return computeTargetMonthlyGain({
+      desiredMonthlyGain: safeNumber(desiredMonthlyGain),
+      annualRatePercent: safeNumber(annualRatePercent),
+      compoundingPerYear: safeNumber(compoundingPerYear),
+      yearsToReach: safeNumber(yearsToTarget),
+    })
+  }, [annualRatePercent, compoundingPerYear, desiredMonthlyGain, mode, yearsToTarget])
+
+  const targetSeries = useMemo(() => {
+    if (mode !== 'targetMonthly') return []
+    if (!targetMonthly || !Number.isFinite(targetMonthly.requiredInitialInvestment)) return []
+    return computeFutureValue({
+      initialAmount: targetMonthly.requiredInitialInvestment,
+      annualRatePercent: safeNumber(annualRatePercent),
+      compoundingPerYear: safeNumber(compoundingPerYear),
+      years: safeNumber(yearsToTarget),
+      monthlyAmount: 0,
+      monthlyAction: 'invest',
+      cashflowTiming: 'end',
+    }).series
+  }, [compoundingPerYear, annualRatePercent, mode, targetMonthly, yearsToTarget])
+
+  const impliedCagrFromStartToEnd = useMemo(() => {
+    if (mode !== 'futureValue') return null
+    if (!futureValue) return null
+    const y = safeNumber(years)
+    const start = safeNumber(initialAmount)
+    const end = futureValue.totalBalance
+    if (!(y > 0) || !(start > 0) || !(end > 0)) return null
+    return Math.pow(end / start, 1 / y) - 1
+  }, [futureValue, initialAmount, mode, years])
+
+  const targetAge = Math.max(0, safeNumber(currentAge) + safeNumber(yearsToTarget))
+
   return (
     <div className="app">
       <header className="header">
@@ -153,6 +199,13 @@ export default function App() {
               onClick={() => setMode('cagr')}
             >
               CAGR
+            </button>
+            <button
+              type="button"
+              className={mode === 'targetMonthly' ? 'segButton active' : 'segButton'}
+              onClick={() => setMode('targetMonthly')}
+            >
+              Target monthly
             </button>
           </div>
 
@@ -252,7 +305,7 @@ export default function App() {
                 help="When the monthly add/withdraw is applied"
               />
             </>
-          ) : (
+          ) : mode === 'cagr' ? (
             <>
               <h2 className="cardTitle">Inputs</h2>
 
@@ -279,6 +332,60 @@ export default function App() {
                 min={0}
                 step={1}
                 help="Used for the CAGR exponent"
+              />
+            </>
+          ) : (
+            <>
+              <h2 className="cardTitle">Target monthly gains</h2>
+
+              <NumberField
+                label="Annual interest rate"
+                value={annualRatePercent}
+                onChange={setAnnualRatePercent}
+                step={0.1}
+                help="Example: 8 for 8%"
+                prefix="%"
+              />
+
+              <SelectField
+                label="Compounding frequency"
+                value={String(compoundingPerYear)}
+                onChange={(v) => setCompoundingPerYear(Number(v))}
+                options={[
+                  { value: '1', label: 'Annually (1x)' },
+                  { value: '2', label: 'Semi-annually (2x)' },
+                  { value: '4', label: 'Quarterly (4x)' },
+                  { value: '12', label: 'Monthly (12x)' },
+                ]}
+                help="Same rate schedule used for the calculator"
+              />
+
+              <NumberField
+                label="Current age"
+                value={currentAge}
+                onChange={setCurrentAge}
+                min={0}
+                step={1}
+                help="Used only to show the target age"
+              />
+
+              <NumberField
+                label="Years until target"
+                value={yearsToTarget}
+                onChange={setYearsToTarget}
+                min={0}
+                step={1}
+                help="How long until you want the monthly gain"
+              />
+
+              <NumberField
+                label="Desired monthly gain"
+                value={desiredMonthlyGain}
+                onChange={setDesiredMonthlyGain}
+                min={0}
+                step={50}
+                help="Assumed to be interest/gains, not principal"
+                prefix={currency === 'USD' ? '$' : undefined}
               />
             </>
           )}
@@ -319,6 +426,25 @@ export default function App() {
                   <div className="kpiLabel">Effective annual rate</div>
                   <div className="kpiValue">
                     {futureValue ? `${(futureValue.effectiveAnnualRate * 100).toFixed(2)}%` : '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="insightsRow">
+                <div className="insight">
+                  <div className="insightLabel">Implied CAGR (balance)</div>
+                  <div className="insightValue">
+                    {impliedCagrFromStartToEnd != null && Number.isFinite(impliedCagrFromStartToEnd)
+                      ? `${(impliedCagrFromStartToEnd * 100).toFixed(2)}%`
+                      : '—'}
+                  </div>
+                </div>
+                <div className="insight">
+                  <div className="insightLabel">Est. monthly gain at end</div>
+                  <div className="insightValue">
+                    {futureValue && Number.isFinite(futureValue.monthlyRate)
+                      ? formatCurrency(futureValue.monthlyRate * futureValue.totalBalance, currency)
+                      : '—'}
                   </div>
                 </div>
               </div>
@@ -392,7 +518,7 @@ export default function App() {
                   <div>{isInvest ? 'Invested' : 'Withdrawn'}</div>
                   <div>{isInvest ? 'Interest' : 'Interest earned'}</div>
                 </div>
-                {series.slice(-7).reverse().map((p) => (
+                {series.map((p) => (
                   <div key={p.year} className="row">
                     <div>{p.year}</div>
                     <div>{formatCurrency(p.balance, currency)}</div>
@@ -402,14 +528,9 @@ export default function App() {
                     <div>{formatCurrency(p.interest, currency)}</div>
                   </div>
                 ))}
-                {series.length > 7 ? (
-                  <div className="row rowMuted">
-                    Showing last 7 years (out of {series.length - 1}).
-                  </div>
-                ) : null}
               </div>
             </>
-          ) : (
+          ) : mode === 'cagr' ? (
             <>
               {cagr && Number.isFinite(cagr.cagr) && !Number.isNaN(cagr.cagr) ? (
                 <div className="kpis">
@@ -467,6 +588,88 @@ export default function App() {
                       name="Value"
                       stroke={primaryColor}
                       fill="url(#cagrGrad)"
+                      strokeWidth={2.2}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="kpis">
+                <div className="kpi">
+                  <div className="kpiLabel">Required initial investment</div>
+                  <div className="kpiValue">
+                    {targetMonthly && Number.isFinite(targetMonthly.requiredInitialInvestment)
+                      ? formatCurrency(targetMonthly.requiredInitialInvestment, currency)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="kpi">
+                  <div className="kpiLabel">Balance at age {Math.floor(targetAge)}</div>
+                  <div className="kpiValue">
+                    {targetMonthly && Number.isFinite(targetMonthly.balanceAtTarget)
+                      ? formatCurrency(targetMonthly.balanceAtTarget, currency)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="kpi">
+                  <div className="kpiLabel">Expected monthly gain</div>
+                  <div className="kpiValue">
+                    {targetMonthly && Number.isFinite(targetMonthly.expectedMonthlyGainAtTarget)
+                      ? formatCurrency(targetMonthly.expectedMonthlyGainAtTarget, currency)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="kpi">
+                  <div className="kpiLabel">Effective annual rate</div>
+                  <div className="kpiValue">
+                    {(() => {
+                      const freq = Math.max(1, Math.floor(compoundingPerYear))
+                      const nominal = safeNumber(annualRatePercent) / 100
+                      if (!Number.isFinite(nominal) || !Number.isFinite(freq) || freq <= 0) return '—'
+                      const eff = nominal === 0 ? 0 : Math.pow(1 + nominal / freq, freq) - 1
+                      return Number.isFinite(eff) ? `${(eff * 100).toFixed(2)}%` : '—'
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              <div className="chartWrap">
+                <div className="chartHeader">
+                  <div className="chartTitle">Growth to your target</div>
+                  <div className="chartHint">
+                    Assumes monthly interest/gain at target equals your desired monthly value.
+                  </div>
+                </div>
+
+                <ResponsiveContainer width="100%" height={320}>
+                  <AreaChart data={targetSeries} margin={{ top: 10, right: 12, bottom: 0, left: 0 }}>
+                    <defs>
+                      <linearGradient id="targetGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={primaryColor} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={primaryColor} stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="rgba(127,127,127,0.18)" strokeDasharray="4 6" />
+                    <XAxis dataKey="year" tick={{ fill: 'rgba(127,127,127,0.9)' }} />
+                    <YAxis tick={{ fill: 'rgba(127,127,127,0.9)' }} width={110} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                    <Tooltip
+                      formatter={(value: unknown) => {
+                        const n = typeof value === 'number' ? value : Number(value)
+                        if (!Number.isFinite(n)) return String(value)
+                        return formatCurrency(n, currency)
+                      }}
+                      labelFormatter={(label: unknown) => `Year ${label}`}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="balance"
+                      name="Balance"
+                      stroke={primaryColor}
+                      fill="url(#targetGrad)"
                       strokeWidth={2.2}
                       dot={false}
                       activeDot={{ r: 4 }}

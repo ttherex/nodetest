@@ -179,6 +179,33 @@
   letter-spacing: -0.3px;
 }
 
+.insightsRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.insight {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px 12px 14px;
+  background: rgba(127, 127, 127, 0.02);
+}
+
+.insightLabel {
+  color: rgba(127, 127, 127, 0.95);
+  font-weight: 800;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.insightValue {
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: -0.2px;
+}
+
 .chartWrap {
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -257,6 +284,10 @@
   .headerActions {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .insightsRow {
+    grid-template-columns: 1fr;
   }
 }
 
