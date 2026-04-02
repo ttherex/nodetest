@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { computeCagr, computeFutureValue, formatCurrency } from './finance'
-import type { FutureValueTiming } from './finance'
+import type { FutureValueTiming, MonthlyCashflowAction } from './finance'
 import './App.css'
 
 type Mode = 'futureValue' | 'cagr'
@@ -83,8 +83,9 @@ export default function App() {
   const [annualRatePercent, setAnnualRatePercent] = useState(8)
   const [compoundingPerYear, setCompoundingPerYear] = useState(12)
   const [years, setYears] = useState(10)
-  const [periodicContribution, setPeriodicContribution] = useState(200)
-  const [contributionTiming, setContributionTiming] = useState<FutureValueTiming>('end')
+  const [monthlyAmount, setMonthlyAmount] = useState(200)
+  const [monthlyAction, setMonthlyAction] = useState<MonthlyCashflowAction>('invest')
+  const [cashflowTiming, setCashflowTiming] = useState<FutureValueTiming>('end')
 
   // CAGR inputs
   const [startValue, setStartValue] = useState(10000)
@@ -98,16 +99,18 @@ export default function App() {
       annualRatePercent: safeNumber(annualRatePercent),
       compoundingPerYear: safeNumber(compoundingPerYear),
       years: safeNumber(years),
-      periodicContribution: safeNumber(periodicContribution),
-      contributionTiming,
+      monthlyAmount: safeNumber(monthlyAmount),
+      monthlyAction,
+      cashflowTiming,
     })
   }, [
     annualRatePercent,
     compoundingPerYear,
-    contributionTiming,
     initialAmount,
     mode,
-    periodicContribution,
+    cashflowTiming,
+    monthlyAction,
+    monthlyAmount,
     years,
   ])
 
@@ -124,6 +127,7 @@ export default function App() {
   const cagrSeries = mode === 'cagr' ? cagr?.series ?? [] : []
 
   const primaryColor = 'var(--accent)'
+  const isInvest = monthlyAction === 'invest'
 
   return (
     <div className="app">
@@ -131,7 +135,7 @@ export default function App() {
         <div>
           <div className="eyebrow">Compound Calculator</div>
           <h1 className="appTitle">Compound investment growth & rate</h1>
-          <p className="subtitle">Switch modes to compute future value (with contributions) or implied CAGR. Graph updates instantly.</p>
+          <p className="subtitle">Compute future value with monthly reinvestments or withdrawals, or implied CAGR. Graph updates instantly.</p>
         </div>
 
         <div className="headerActions">
@@ -218,23 +222,34 @@ export default function App() {
               />
 
               <NumberField
-                label="Contribution per period"
-                value={periodicContribution}
-                onChange={setPeriodicContribution}
+                label="Monthly amount"
+                value={monthlyAmount}
+                onChange={setMonthlyAmount}
                 min={0}
                 step={10}
-                help={`Added each compounding period (${compoundingPerYear}x/year)`}
+                help={`Added (or withdrawn) every month`}
               />
 
               <SelectField
-                label="Contribution timing"
-                value={contributionTiming}
-                onChange={(v) => setContributionTiming(v as FutureValueTiming)}
+                label="What happens monthly?"
+                value={monthlyAction}
+                onChange={(v) => setMonthlyAction(v as MonthlyCashflowAction)}
                 options={[
-                  { value: 'end', label: 'End of period (ordinary annuity)' },
-                  { value: 'begin', label: 'Beginning of period (annuity due)' },
+                  { value: 'invest', label: 'Reinvest into portfolio' },
+                  { value: 'withdraw', label: 'Withdraw fixed amount' },
                 ]}
-                help="When contributions are deposited"
+                help="Reinvest adds to the portfolio; withdraw reduces it"
+              />
+
+              <SelectField
+                label="Cashflow timing"
+                value={cashflowTiming}
+                onChange={(v) => setCashflowTiming(v as FutureValueTiming)}
+                options={[
+                  { value: 'end', label: 'End of month (ordinary)' },
+                  { value: 'begin', label: 'Beginning of month (annuity due)' },
+                ]}
+                help="When the monthly add/withdraw is applied"
               />
             </>
           ) : (
@@ -279,18 +294,25 @@ export default function App() {
                     {futureValue ? formatCurrency(futureValue.totalBalance, currency) : '—'}
                   </div>
                 </div>
-                <div className="kpi">
-                  <div className="kpiLabel">Total invested</div>
-                  <div className="kpiValue">
-                    {futureValue ? formatCurrency(futureValue.totalInvested, currency) : '—'}
+                {isInvest ? (
+                  <div className="kpi">
+                    <div className="kpiLabel">Total invested</div>
+                    <div className="kpiValue">
+                      {futureValue ? formatCurrency(futureValue.totalInvested, currency) : '—'}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="kpi">
+                    <div className="kpiLabel">Total withdrawn</div>
+                    <div className="kpiValue">
+                      {futureValue ? formatCurrency(futureValue.totalWithdrawn, currency) : '—'}
+                    </div>
+                  </div>
+                )}
                 <div className="kpi">
-                  <div className="kpiLabel">Total interest</div>
+                  <div className="kpiLabel">{isInvest ? 'Total interest' : 'Estimated interest earned'}</div>
                   <div className="kpiValue">
-                    {futureValue
-                      ? formatCurrency(futureValue.totalInterest, currency)
-                      : '—'}
+                    {futureValue ? formatCurrency(futureValue.totalInterest, currency) : '—'}
                   </div>
                 </div>
                 <div className="kpi">
@@ -305,7 +327,9 @@ export default function App() {
                 <div className="chartHeader">
                   <div className="chartTitle">Balance over time</div>
                   <div className="chartHint">
-                    {compoundingPerYear}x/year · {contributionTiming === 'begin' ? 'Annuity due' : 'Ordinary annuity'}
+                    {compoundingPerYear}x/year compounding ·{' '}
+                    {cashflowTiming === 'begin' ? 'Beginning of month' : 'End of month'} ·{' '}
+                    {isInvest ? 'Reinvest monthly' : 'Withdraw monthly'}
                   </div>
                 </div>
 
@@ -338,14 +362,25 @@ export default function App() {
                       dot={false}
                       activeDot={{ r: 4 }}
                     />
-                    <Line
-                      type="monotone"
-                      dataKey="principal"
-                      name="Principal"
-                      stroke="rgba(127,127,127,0.95)"
-                      strokeWidth={1.6}
-                      dot={false}
-                    />
+                    {isInvest ? (
+                      <Line
+                        type="monotone"
+                        dataKey="principal"
+                        name="Invested principal"
+                        stroke="rgba(127,127,127,0.95)"
+                        strokeWidth={1.6}
+                        dot={false}
+                      />
+                    ) : (
+                      <Line
+                        type="monotone"
+                        dataKey="cashflow"
+                        name="Cumulative withdrawn"
+                        stroke="rgba(127,127,127,0.95)"
+                        strokeWidth={1.6}
+                        dot={false}
+                      />
+                    )}
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -354,14 +389,16 @@ export default function App() {
                 <div className="row rowHeader">
                   <div>Year</div>
                   <div>Balance</div>
-                  <div>Invested</div>
-                  <div>Interest</div>
+                  <div>{isInvest ? 'Invested' : 'Withdrawn'}</div>
+                  <div>{isInvest ? 'Interest' : 'Interest earned'}</div>
                 </div>
                 {series.slice(-7).reverse().map((p) => (
                   <div key={p.year} className="row">
                     <div>{p.year}</div>
                     <div>{formatCurrency(p.balance, currency)}</div>
-                    <div>{formatCurrency(p.principal, currency)}</div>
+                    <div>
+                      {isInvest ? formatCurrency(p.principal, currency) : formatCurrency(p.cashflow, currency)}
+                    </div>
                     <div>{formatCurrency(p.interest, currency)}</div>
                   </div>
                 ))}

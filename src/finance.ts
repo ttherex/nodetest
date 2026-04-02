@@ -1,29 +1,41 @@
 export type FutureValueTiming = 'end' | 'begin'
 
+export type MonthlyCashflowAction = 'invest' | 'withdraw'
+
 export type FutureValueInputs = {
   initialAmount: number
   annualRatePercent: number
   compoundingPerYear: number
   years: number
-  periodicContribution: number
-  contributionTiming: FutureValueTiming
+  // Monthly amount added to the portfolio or withdrawn from it.
+  monthlyAmount: number
+  monthlyAction: MonthlyCashflowAction
+  // Timing relative to monthly growth.
+  cashflowTiming: FutureValueTiming
 }
 
 export type FutureValuePoint = {
   year: number
   balance: number
+  // For `invest`, principal grows with cumulative invested contributions.
+  // For `withdraw`, principal stays equal to the initial amount.
   principal: number
+  // Cumulative cashflow: contributions invested (invest) or cash taken out (withdraw).
+  cashflow: number
+  // For invest: balance - principal. For withdraw: balance + cashflow - initial.
   interest: number
 }
 
 export type FutureValueResult = {
   series: FutureValuePoint[]
   totalInvested: number
+  totalWithdrawn: number
   totalInterest: number
   totalBalance: number
   effectiveAnnualRate: number
-  periodicRate: number
-  periods: number
+  annualRateNominal: number
+  monthlyRate: number
+  months: number
 }
 
 export type CagrInputs = {
@@ -54,58 +66,81 @@ function pow(a: number, b: number) {
 }
 
 export function computeFutureValue(inputs: FutureValueInputs): FutureValueResult {
-  const years = Math.max(0, Math.floor(inputs.years))
+  const yearsInt = Math.max(0, Math.floor(inputs.years))
   const freq = Math.max(1, Math.floor(inputs.compoundingPerYear))
-  const periods = years * freq
+  const months = yearsInt * 12
 
   const initial = Math.max(0, inputs.initialAmount)
-  const payment = inputs.periodicContribution
-  const annualRate = inputs.annualRatePercent / 100
-  const periodicRate = annualRate / freq
+  const monthlyAmount = Math.max(0, inputs.monthlyAmount)
+  const annualRateNominal = inputs.annualRatePercent / 100
 
-  const valueAtPeriods = (kPeriods: number) => {
-    const principal = initial + payment * kPeriods
-    if (kPeriods === 0) return { principal, balance: initial, interest: 0 }
-
-    if (periodicRate === 0) {
-      return { principal, balance: initial + payment * kPeriods, interest: payment * kPeriods }
-    }
-
-    const growth = pow(1 + periodicRate, kPeriods)
-    const fvInitial = initial * growth
-
-    // Ordinary annuity: contribution at end of period.
-    const ordinary = payment * ((growth - 1) / periodicRate)
-
-    // Annuity due: contribution at beginning of period.
-    const due = ordinary * (1 + periodicRate)
-
-    const fvContrib = inputs.contributionTiming === 'begin' ? due : ordinary
-    const balance = fvInitial + fvContrib
-    return { principal, balance, interest: balance - principal }
-  }
+  // Convert the configured compounding schedule into a per-month growth factor.
+  // If compounding is `freq` times/year, then 1 month = `freq/12` compounding periods.
+  const baseGrowthPerCompPeriod = 1 + annualRateNominal / freq
+  const growthFactorMonth = pow(baseGrowthPerCompPeriod, freq / 12)
+  const monthlyRate = growthFactorMonth - 1
 
   const series: FutureValuePoint[] = []
-  for (let y = 0; y <= years; y++) {
-    const k = y * freq
-    const { principal, balance, interest } = valueAtPeriods(k)
-    series.push({ year: y, principal, balance, interest })
+
+  const snapshot = (year: number, balance: number, principal: number, cashflow: number) => {
+    const interest =
+      inputs.monthlyAction === 'invest' ? balance - principal : balance + cashflow - initial
+    series.push({ year, balance, principal, cashflow, interest })
   }
 
-  const totalInvested = initial + payment * periods
-  const totalBalance = series[series.length - 1]?.balance ?? initial
-  const totalInterest = totalBalance - totalInvested
+  let balance = initial
+  let cashflow = 0 // contributions invested (invest) or withdrawn cash (withdraw), both as positive totals.
 
-  const effectiveAnnualRate = periodicRate === 0 ? annualRate : pow(1 + periodicRate, freq) - 1
+  // Year 0 snapshot
+  snapshot(0, balance, initial, 0)
+
+  const applyCashflow = () => {
+    if (inputs.monthlyAction === 'invest') {
+      balance += monthlyAmount
+      cashflow += monthlyAmount
+      return
+    }
+
+    // withdraw
+    const desired = monthlyAmount
+    const actual = Math.min(desired, balance)
+    balance -= actual
+    cashflow += actual
+  }
+
+  for (let m = 1; m <= months; m++) {
+    if (inputs.cashflowTiming === 'begin') applyCashflow()
+
+    // Growth for the month
+    balance *= growthFactorMonth
+
+    if (inputs.cashflowTiming === 'end') applyCashflow()
+
+    if (m % 12 === 0) {
+      const year = m / 12
+      const principal = inputs.monthlyAction === 'invest' ? initial + cashflow : initial
+      snapshot(year, balance, principal, cashflow)
+    }
+  }
+
+  const totalBalance = series[series.length - 1]?.balance ?? initial
+  const totalInvested = inputs.monthlyAction === 'invest' ? initial + cashflow : initial
+  const totalWithdrawn = inputs.monthlyAction === 'withdraw' ? cashflow : 0
+  const totalInterest =
+    inputs.monthlyAction === 'invest' ? totalBalance - totalInvested : totalBalance + cashflow - initial
+
+  const effectiveAnnualRate = annualRateNominal === 0 ? 0 : pow(1 + annualRateNominal / freq, freq) - 1
 
   return {
     series,
     totalInvested,
+    totalWithdrawn,
     totalInterest,
     totalBalance,
     effectiveAnnualRate,
-    periodicRate,
-    periods,
+    annualRateNominal,
+    monthlyRate,
+    months,
   }
 }
 
